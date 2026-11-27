@@ -1,0 +1,13 @@
+{
+  "id": "codex-subscription",
+  "name": "Usage Statistics",
+  "description": "View Codex subscription limits and reset credits, plus token usage and estimated costs for enabled providers.",
+  "translations": {
+    "zh-CN": {
+      "name": "用量统计",
+      "description": "查看 Codex 订阅额度和重置卡，以及已启用供应商的 Token 用量和预估费用。"
+    }
+  },
+  "requirements": { "paseo": ">=0.17.0" },
+  "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]]
+}
