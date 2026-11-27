@@ -1,0 +1,78 @@
+# Paseo 用量统计（Usage Statistics）
+
+Paseo 插件，运行时 ID 为 `codex-subscription`（与目录名 `paseo-usage-statistics` 不同）。它在本机读取 Codex 订阅额度与重置卡，并统计已启用 provider 的 Token 用量与预估费用。
+
+## 功能特性
+
+- **Codex 订阅额度**：显示剩余百分比、重置倒计时、匀速进度标记与“消耗偏快/偏慢”判断，以及按当前剩余额度预计到重置时可恢复的比例。
+- **额度周期**：支持 5 小时、每周、月度窗口；月度窗口默认隐藏，可在设置中打开。
+- **重置卡**：显示可用张数与最早到期时间；确认后调用 Codex 兑换 1 张，使用幂等键识别已完成的兑换，避免重复消耗。
+- **侧边栏入口**：侧边栏底部显示 Codex 周额度进度条与匀速标记（账号未返回周额度时只显示图标）；命令中心也可打开“用量统计”。
+- **Token / 费用统计**：两种视图，支持 1 / 7 / 30 / 90 天区间、按 provider 筛选、按模型或按时间明细、按 provider 分色的趋势图。
+- **费用估算**：内置 OpenAI、Anthropic 公开 API 文本费率（美元/百万 Token），处理 fast/ultrafast 加速倍率与长上下文加价；优先使用会话记录自带费用；可为单个 provider/模型设置自定义费率，也可恢复自动计价。
+- **币种**：费用可按 USD 或 CNY 显示，汇率可配置；自定义费率可单独选择币种并随汇率换算。
+- **隐私**：主机名和账号邮箱默认打码，点击工具栏的眼睛图标才读取完整邮箱。
+- **自动刷新**：额度与用量每 5 分钟刷新一次，额度倒计时每 15 秒更新。
+
+## 安装
+
+要求 Paseo **>= 0.17.0**（见 `paseo-plugin.json`）。安装前先在 Paseo 设置中开启插件功能。
+
+本地目录安装：
+
+```bash
+paseo plugin add /path/to/paseo-usage-statistics
+```
+
+Git 源安装：
+
+```bash
+paseo plugin add git:JunzhouChen-hct/paseo-usage-statistics
+```
+
+首次安装会提示插件代码在无沙箱环境中运行、需要信任，确认后才会启用。
+
+插件清单带有构建步骤 `npm ci --omit=dev --ignore-scripts`，Paseo 安装时会自动安装运行时依赖 `ws`，因此主机上需要有 `npm` 和网络访问。开发依赖需要用 `npm install` 单独安装（见“开发”）。
+
+## 配置与数据来源
+
+### 订阅与重置卡
+
+额度数据来自本机 Codex app-server：优先连接 `$CODEX_HOME/app-server-control` 下已验证属主的守护进程套接字，否则启动 `codex app-server` 子进程。需要该 Paseo 主机上的 Codex CLI 已用 ChatGPT 账号登录，并且 `codex` 在 PATH 中。
+
+### Token 用量
+
+只统计在 Paseo 中启用、且有可用数据来源的 provider：
+
+| provider | 读取位置 |
+| --- | --- |
+| `codex` | `$CODEX_HOME`（默认 `~/.codex`）下的 `sessions/`、`archived_sessions/` 中的 `rollout-*.jsonl` |
+| `claude` | `$CLAUDE_CONFIG_DIR`（默认 `~/.claude`）下 `projects/` 中的 `*.jsonl` |
+| `pi` | `$PI_CODING_AGENT_DIR`（默认 `~/.pi/agent`）下 `sessions/`，可用 `PI_CODING_AGENT_SESSION_DIR` 单独覆盖 |
+| `opencode` | `$XDG_DATA_HOME`（默认 `~/.local/share`）下 `opencode/` 的消息 JSON 与 `opencode*.db`（通过 Node 内置 `node:sqlite` 只读访问） |
+
+上述环境变量也可通过 Paseo 的 provider 环境变量覆盖配置。其他已启用但没有日志解析器的 provider，会订阅 Paseo 的 `turn_completed` 事件，把用量写入 `$PASEO_HOME/plugin-data/codex-subscription/turn-usage/`（默认 `~/.paseo`），保留 90 天。数据源无需用户额外配置。
+
+### 可配置项（按主机保存）
+
+- 费用显示币种（USD / CNY，默认 USD）和人民币汇率（默认 6.8）。
+- 自定义模型费率：按 provider + 模型覆盖未缓存输入、输出、缓存读取、缓存写入四类价格。
+- 设置 > 额度显示：是否展示月度额度窗口（默认关闭）。
+
+## 使用
+
+1. 点击侧边栏底部的“用量统计”，或在命令中心搜索“用量统计”打开页面。
+2. 顶部切换“额度 / 费用 / Token”；右上角眼睛图标切换主机名与邮箱的显示，刷新按钮立即重新读取。
+3. 额度页展示各额度窗口的剩余百分比、重置倒计时、匀速标记和预计恢复比例；点击卡片查看详情，重置卡也在详情中查看和使用。
+4. 费用与 Token 页可选择区间、筛选供应商、切换明细分组；费用页还可切换显示币种、编辑模型费率。
+5. 费用为“API 等价费用”，按本地会话记录和公开/自定义费率估算，不代表订阅或网关的实际账单；读取失败的文件或无法核对的记录会在页面底部提示，统计可能不完整。
+
+## 开发
+
+```bash
+cd /path/to/paseo-usage-statistics
+npm install        # 安装开发依赖
+npm run typecheck  # tsc --noEmit
+```
+
+源码分为 `index.client.tsx`、`index.server.ts` 与 `client/`、`server/`、`shared/`；没有测试或打包脚本，生产依赖由插件清单的 `build` 步骤安装。
