@@ -169,11 +169,13 @@ function ToolbarButton({ label, icon, theme, onPress, disabled = false, busy = f
   );
 }
 
-export function SubscriptionScreen(props: PluginScreenProps) {
+type SubscriptionScreenProps = PluginScreenProps & { onOpenSettings: () => void };
+
+export function SubscriptionScreen(props: SubscriptionScreenProps) {
   return <HostScreen key={props.host.id} {...props} />;
 }
 
-function HostScreen(props: PluginScreenProps) {
+function HostScreen({ onOpenSettings, ...props }: SubscriptionScreenProps) {
   const { layout, theme } = props;
   const colors = theme.colors;
   const [metric, setMetric] = useState<Metric>("limits");
@@ -186,6 +188,7 @@ function HostScreen(props: PluginScreenProps) {
           <UsageControls options={metrics} value={metric} onSelect={setMetric} theme={theme} label="用量" />
         </View>
         <View style={styles.toolbarActions}>
+          <ToolbarButton label="打开用量统计设置" icon="Settings" theme={theme} onPress={onOpenSettings} />
           <ToolbarButton
             label={showIdentity ? "隐藏主机名和邮箱" : "显示主机名和完整邮箱"}
             icon={showIdentity ? "EyeOff" : "Eye"}

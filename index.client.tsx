@@ -22,7 +22,7 @@ export default function contribute(client: PluginClientContext) {
   });
   const screen = client.addScreen({
     id: SCREEN, title: TITLE,
-    Component: SubscriptionScreen,
+    Component: (props) => <SubscriptionScreen {...props} onOpenSettings={() => client.openSettings(displaySettings.id)} />,
   });
   const item = client.addSidebarFooterItem({
     id: SCREEN, title: TITLE,
