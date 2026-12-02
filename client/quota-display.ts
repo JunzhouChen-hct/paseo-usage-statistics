@@ -1,3 +1,4 @@
+import type { WorkSchedule } from "../shared/display-settings";
 import type { Subscription } from "../shared/subscription";
 
 const MINUTE = 60_000;
@@ -17,7 +18,37 @@ export interface QuotaDisplay {
   blocked: boolean;
 }
 
-export function quotaDisplay(window: QuotaWindow, weekly: QuotaWindow | undefined, now: number): QuotaDisplay {
+function workPace(cycleStart: number, cycleEnd: number, now: number, schedule: WorkSchedule) {
+  const [startHour, startMinute] = schedule.start.split(":").map(Number);
+  const [endHour, endMinute] = schedule.end.split(":").map(Number);
+  const endDayOffset = schedule.end < schedule.start ? 1 : 0;
+  const first = new Date(cycleStart);
+  const year = first.getFullYear();
+  const month = first.getMonth();
+  let total = 0;
+  let remaining = 0;
+  let countedUntil = cycleStart;
+
+  // 按时段开始日判断工作日，跨夜时需检查周期起点的前一天。
+  for (let day = first.getDate() - endDayOffset; ; day += 1) {
+    const shiftStart = new Date(year, month, day, startHour, startMinute);
+    const workStart = shiftStart.getTime();
+    if (!(workStart < cycleEnd)) break;
+    const weekday = shiftStart.getDay();
+    if (!schedule.days.some((day) => day === weekday)) continue;
+    const workEnd = new Date(year, month, day + endDayOffset, endHour, endMinute).getTime();
+    const start = Math.max(countedUntil, workStart);
+    const end = Math.min(cycleEnd, workEnd);
+    if (end <= start) continue;
+    total += end - start;
+    remaining += Math.max(0, end - Math.max(start, now));
+    countedUntil = end;
+  }
+
+  return total > 0 ? (remaining / total) * 100 : null;
+}
+
+export function quotaDisplay(window: QuotaWindow, weekly: QuotaWindow | undefined, now: number, schedule?: WorkSchedule): QuotaDisplay {
   const blocked = window.kind === "session" && weekly?.remaining === 0;
   if (blocked) {
     const weekEnd = weekly.resetsAt;
@@ -33,19 +64,23 @@ export function quotaDisplay(window: QuotaWindow, weekly: QuotaWindow | undefine
       blocked,
     };
   }
-  const timeLeft = window.resetsAt === null ? null : window.resetsAt - now;
-  const expected = timeLeft === null || window.durationMins === null
+  const { resetsAt, durationMins } = window;
+  const duration = durationMins === null ? null : durationMins * MINUTE;
+  const timeLeft = resetsAt === null ? null : resetsAt - now;
+  const expected = resetsAt === null || resetsAt <= now || duration === null
     ? null
-    : clamp((timeLeft / (window.durationMins * MINUTE)) * 100);
+    : schedule?.enabled
+      ? workPace(resetsAt - duration, resetsAt, now, schedule)
+      : clamp(((resetsAt - now) / duration) * 100);
   const gap = expected === null ? null : window.remaining - expected;
-  const paceStatus = gap === null || (timeLeft !== null && timeLeft <= 0)
+  const paceStatus = gap === null
     ? null
     : gap < -PACE_TOLERANCE ? "fast" : gap > PACE_TOLERANCE ? "slow" : "even";
   return {
     remaining: window.remaining,
     resetsAt: window.resetsAt,
     recovery: timeLeft === null || timeLeft <= 0 ? null : 100 - window.remaining,
-    pace: paceStatus === null || expected === null ? null : Math.round(expected),
+    pace: expected === null ? null : Math.round(expected),
     paceStatus,
     blocked,
   };

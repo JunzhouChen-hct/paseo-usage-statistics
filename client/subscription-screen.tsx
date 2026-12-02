@@ -245,6 +245,7 @@ function HostSubscription({ host, theme, layout, hostLabel, showIdentity, render
     retry: false,
   });
   const showMonthly = settings.status === "ready" && settings.values.showMonthly;
+  const workSchedule = settings.status === "ready" ? settings.values.workSchedule : undefined;
   const email = showIdentity ? (emailQuery.isPending ? "正在读取邮箱…" : emailQuery.data?.email ?? "邮箱暂不可用") : HIDDEN_IDENTITY;
   const visibleWindows = report?.windows.filter((window) => window.kind !== "monthly" || showMonthly) ?? [];
   const credits = report?.credits;
@@ -253,7 +254,7 @@ function HostSubscription({ host, theme, layout, hostLabel, showIdentity, render
   const selected = visibleWindows.find((window) => window.id === selection);
   const weekly = report?.windows.find((window) => window.kind === "weekly" && window.remaining === 0);
   const time = Math.max(now, report?.observedAt ?? 0);
-  const detail = selected ? quotaDisplay(selected, weekly, time) : null;
+  const detail = selected ? quotaDisplay(selected, weekly, time, workSchedule) : null;
   const detailsOpen = Boolean(report && (selection === "credits" || selected));
 
   function closeDetails() {
@@ -294,7 +295,7 @@ function HostSubscription({ host, theme, layout, hostLabel, showIdentity, render
                 <Quota
                   key={window.id}
                   window={window}
-                  view={quotaDisplay(window, weekly, time)}
+                  view={quotaDisplay(window, weekly, time, workSchedule)}
                   theme={theme}
                   now={time}
                   cardCount={credits?.available}
@@ -334,7 +335,8 @@ function HostSubscription({ host, theme, layout, hostLabel, showIdentity, render
                 ? "未知"
                 : `${resetTimeLabel(detail.resetsAt, time)} · ${detail.resetsAt > time ? "还需 " : ""}${countdown(detail.resetsAt, time)}`} theme={theme} />
               <DetailRow label="匀速进度" value={detail.pace === null
-                ? detail.blocked ? "每周额度已用尽" : selected?.durationMins === null ? "未报告周期长度" : "等待新的额度周期"
+                ? detail.blocked ? "每周额度已用尽" : selected?.durationMins === null ? "未报告周期长度"
+                  : detail.resetsAt !== null && detail.resetsAt > time ? "本周期未覆盖工作时间" : "等待新的额度周期"
                 : `此时应剩余 ${detail.pace}% · ${paceLabels[detail.paceStatus ?? "even"]}`} theme={theme} />
               <DetailRow label="预计恢复" value={detail.recovery === null ? "等待新的额度读数" : `+${Math.round(detail.recovery)}%（到重置时间，按此账号额度计算）`} theme={theme} />
             </View>

@@ -1,6 +1,7 @@
-import type { PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { useSettings, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { displaySettings } from "../shared/display-settings";
 import codexSvg from "./codex.svg";
 import { quotaDisplay } from "./quota-display";
 import { useQuotaClock, useSubscriptionReport } from "./subscription-report";
@@ -12,6 +13,7 @@ export function SubscriptionSidebar({
   currentScreen, host, openScreen, screenId, theme,
 }: PluginSidebarItemProps & { screenId: string }) {
   const query = useSubscriptionReport(host.id);
+  const settings = useSettings(displaySettings);
   const now = useQuotaClock();
   const active = currentScreen?.screenId === screenId;
   const open = () => openScreen({ screenId });
@@ -19,7 +21,8 @@ export function SubscriptionSidebar({
   const weekly = report?.windows.find((window) => window.kind === "weekly");
   if (!report || !weekly) return <SidebarRow icon={codexIcon} active={active} onPress={open} />;
 
-  const { pace, remaining } = quotaDisplay(weekly, undefined, Math.max(now, report.observedAt));
+  const workSchedule = settings.status === "ready" ? settings.values.workSchedule : undefined;
+  const { pace, remaining } = quotaDisplay(weekly, undefined, Math.max(now, report.observedAt), workSchedule);
   const percent = `${Math.round(remaining)}%`;
   const label = `Codex 周额度剩余 ${percent}${pace === null ? "" : `，匀速应剩 ${pace}%`}`;
   const colors = theme.colors;
