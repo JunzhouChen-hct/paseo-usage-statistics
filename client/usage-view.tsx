@@ -270,17 +270,17 @@ export function UsageView({ host, theme, layout, metric, hostLabel, renderToolba
                       <Text style={heading}>明细</Text>
                       <UsageControls options={BREAKDOWNS} value={breakdown} onSelect={setBreakdown} theme={theme} label="明细分组" />
                     </View>
-                    {breakdown === "model" ? ranked.map(({ provider, model, totals }) => (
+                    {breakdown === "model" ? ranked.map(({ provider, model, label, totals }) => (
                       <View key={modelKey(provider, model)} style={[styles.between, baselineRow, styles.rule, { borderColor: colors.border }]}>
                         <View style={styles.model}>
-                          <Text selectable style={{ color: colors.foreground }}>{model}</Text>
+                          <Text selectable style={{ color: colors.foreground }}>{label || model}</Text>
                           <Text style={muted}>{providerLabel(provider)} · {labelForMetric(totals, metric === "cost" ? "tokens" : "cost")}</Text>
                         </View>
                         <View style={styles.figures}>
                           <Text style={[heading, styles.figure]}>{labelForMetric(totals)}</Text>
                           {metric === "cost" && totals.priced < totalRecords(totals) && (
                             <UsageButton label={totals.priced ? "部分未计价 · 设置" : "设置费率"} theme={theme} quiet
-                              onPress={() => setEditor({ target: { provider, model } })} />
+                              onPress={() => setEditor({ target: { provider, model, label } })} />
                           )}
                         </View>
                       </View>

@@ -2,7 +2,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { currencySettings } from "./shared/currency";
 import { displaySettings } from "./shared/display-settings";
 import { readSubscription, redeemCredit, revealAccountEmail } from "./shared/subscription";
-import { priceSettings, readUsage } from "./shared/usage";
+import { modelAliasSettings, priceSettings, readUsage } from "./shared/usage";
 import { subscriptionHandlers } from "./server/subscription";
 import { trackTurnUsage } from "./server/turn-usage";
 import { usageHandler } from "./server/usage";
@@ -11,6 +11,7 @@ export default function contribute(server: PluginServerContext) {
   server.registerSettings(displaySettings);
   const currencies = server.registerSettings(currencySettings);
   const prices = server.registerSettings(priceSettings);
+  const aliases = server.registerSettings(modelAliasSettings);
   const lifecycle = new AbortController();
   const turns = trackTurnUsage(server, lifecycle.signal);
   const handlers = subscriptionHandlers(lifecycle.signal);
@@ -34,7 +35,7 @@ export default function contribute(server: PluginServerContext) {
       return { status: "invalid" };
     }
     return { status: "ready", values: { prices: usdPrices } };
-  }, turns));
+  }, turns, () => aliases.read()));
   return () => {
     lifecycle.abort();
     return turns.close();

@@ -61,7 +61,10 @@ export function parseClaude(event: Fields, at: number): UsageRecord[] {
   const id = typeof message.id === "string" ? message.id : "";
   const request = typeof event.requestId === "string" ? event.requestId : "";
   const responseId = id || request ? JSON.stringify([id, request]) : undefined;
-  const records = [claudeRecord(data, { at, model, speed, responseId, reportedUsd: reportedUsd(event.costUSD) })];
+  const records = [claudeRecord(data, {
+    at, model, requestedModel: modelId(event.requestedModel) || undefined,
+    speed, responseId, reportedUsd: reportedUsd(event.costUSD),
+  })];
   if (Array.isArray(data.iterations)) data.iterations.forEach((iteration, index) => {
     const advisor = fields(iteration);
     const advisorModel = modelId(advisor.model);
@@ -82,6 +85,7 @@ export function mergeClaude(first: UsageRecord, next: UsageRecord): UsageRecord 
   const uncached = Math.max(a.input - a.cached - a.written, b.input - b.cached - b.written);
   return {
     ...(first.at <= next.at ? first : next),
+    requestedModel: first.requestedModel || next.requestedModel,
     reportedUsd: Math.max(first.reportedUsd ?? -1, next.reportedUsd ?? -1) >= 0
       ? Math.max(first.reportedUsd ?? 0, next.reportedUsd ?? 0) : undefined,
     written1h: Math.max(first.written1h ?? 0, next.written1h ?? 0),

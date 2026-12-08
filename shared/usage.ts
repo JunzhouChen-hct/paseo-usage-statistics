@@ -31,6 +31,15 @@ const modelId = z.string().trim().min(1).max(200);
 const usageProvider = z.object({ id: providerId, label: z.string(), supported: z.boolean() });
 export type UsageProvider = z.infer<typeof usageProvider>;
 
+const modelAlias = z.object({ provider: providerId, model: modelId, alias: modelId }).strict();
+export type ModelAlias = z.infer<typeof modelAlias>;
+export const modelAliasSettings = defineSettings({
+  id: "model-aliases",
+  scope: "host",
+  version: 1,
+  schema: z.object({ aliases: z.array(modelAlias).default([]) }),
+});
+
 const rate = z.number().nonnegative().max(1_000_000);
 export const modelPrice = z.object({
   provider: providerId,
@@ -64,7 +73,7 @@ export const readUsage = defineRpc({
     totals: summary,
     providers: z.array(usageProvider),
     byProvider: z.array(z.object({ id: providerId, totals: summary })),
-    models: z.array(z.object({ provider: providerId, model: z.string(), totals: summary })),
+    models: z.array(z.object({ provider: providerId, model: z.string(), label: z.string(), totals: summary })),
     buckets: z.array(z.object({
       label: z.string(), totals: summary,
       byProvider: z.array(z.object({ id: providerId, usd: dollars, tokens: count })),

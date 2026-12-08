@@ -3,7 +3,7 @@ import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { modelKey, totalTokens, USAGE_DAYS, type CostParts, type ModelPrice, type UsageDays, type UsageTotals } from "../shared/usage";
+import { modelKey, totalTokens, USAGE_DAYS, type CostParts, type ModelAlias, type ModelPrice, type UsageDays, type UsageTotals } from "../shared/usage";
 import { usageCost } from "./usage-prices";
 import type { UsageRecord } from "./usage-records";
 import type { trackTurnUsage } from "./turn-usage";
@@ -14,6 +14,7 @@ const DAY_MS = HOUR_MS * 24;
 interface LogFile { path: string; size: number; mtime: number; inode: number }
 interface FileUsage { file: LogFile; rows: UsageRecord[]; skipped: number[] }
 type PriceState = { status: "ready"; values: { prices: ModelPrice[] } } | { status: "invalid" };
+type AliasState = { status: "ready"; values: { aliases: ModelAlias[] } } | { status: "invalid" };
 
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
 function checkActive(signal: AbortSignal) {
@@ -98,6 +99,7 @@ export function usageHandler(
   signal: AbortSignal,
   readPrices: () => Promise<PriceState>,
   turns: Pick<ReturnType<typeof trackTurnUsage>, "warm" | "read">,
+  readAliases: () => Promise<AliasState>,
 ) {
   const cache = new Map<string, FileUsage>();
   const reads = new Map<string, Promise<FileUsage>>();
@@ -140,24 +142,26 @@ export function usageHandler(
       if (snapshot.file.mtime < recentCutoff) cache.delete(path);
     }
     turns.warm(paseo);
-    const [sources, pricing, eventHistory] = await Promise.all([
-      enabledUsageSources(paseo), readPrices(), turns.read(recentCutoff),
+    const [sources, pricing, eventHistory, aliasSettings] = await Promise.all([
+      enabledUsageSources(paseo), readPrices(), turns.read(recentCutoff), readAliases(),
     ]);
     checkActive(signal);
+    if (aliasSettings.status !== "ready") throw new Error("无法读取模型关联配置。");
     const prices = new Map((pricing.status === "ready" ? pricing.values.prices : [])
       .map((price) => [modelKey(price.provider, price.model), price]));
     let skippedFiles = eventHistory.skippedFiles;
     let skippedRecords = eventHistory.skippedRecords;
     const totals = empty();
-    const models = new Map<string, { provider: string; model: string; totals: UsageTotals }>();
+    const models = new Map<string, { provider: string; model: string; label: string; totals: UsageTotals }>();
     const byProvider: { id: string; totals: UsageTotals }[] = [];
     const buckets = new Map<string, UsageTotals>();
     const bucketProviders = new Map<string, Map<string, UsageTotals>>();
     const step = days === 1 ? HOUR_MS : DAY_MS / 2;
     for (let at = since; at <= observedAt; at += step) group(buckets, bucketOf(at));
 
-    for (const { info, source, folders } of sources) {
+    for (const { info, source, folders, models: catalog } of sources) {
       const { id } = info;
+      const aliases = aliasSettings.values.aliases.filter(({ provider }) => provider === id);
       const eventRows = source ? undefined : eventHistory.rows.get(id);
       info.supported ||= Boolean(eventRows?.length);
       if (!info.supported || hiddenProviders?.includes(id)) continue;
@@ -166,14 +170,26 @@ export function usageHandler(
 
       function add(record: UsageRecord) {
         if (record.at < since || record.at > observedAt) return;
-        const model = record.model || "未知模型";
+        const requested = record.requestedModel || record.model || "未知模型";
+        const exactAliases = aliases.filter(({ alias }) => alias === requested);
+        const matchingAliases = exactAliases.length ? exactAliases
+          : aliases.filter(({ alias }) => alias.toLowerCase() === requested.toLowerCase());
+        const canonical = matchingAliases.length === 1 ? matchingAliases[0].model : requested;
+        const exact = catalog.find(({ id }) => id === canonical);
+        const matching = exact ? [] : catalog.filter(({ id }) => id.toLowerCase() === canonical.toLowerCase());
+        const configured = exact ?? (matching.length === 1 ? matching[0] : undefined);
+        const model = configured?.id ?? canonical;
         const key = modelKey(id, model);
         let entry = models.get(key);
         if (!entry) {
-          entry = { provider: id, model, totals: empty() };
+          const normalized = (value: string) => value.toLowerCase().replace(/[\s_-]+/g, "");
+          const labels = configured ? [] : catalog.filter(({ label }) => normalized(label) === normalized(model));
+          const label = configured?.label || (labels.length === 1 ? `${labels[0].label} (${model})` : model);
+          entry = { provider: id, model, label, totals: empty() };
           models.set(key, entry);
         }
-        const rate = !record.turn || record.turn.hasInputAndOutput ? prices.get(key) : undefined;
+        const rate = !record.turn || record.turn.hasInputAndOutput
+          ? prices.get(key) ?? prices.get(modelKey(id, record.model)) : undefined;
         const cost = usageCost(id, record, rate);
         const label = bucketOf(record.at);
         accumulate(totals, record, cost);

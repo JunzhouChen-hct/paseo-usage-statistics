@@ -7,7 +7,7 @@ import { modelKey, modelPrice, type priceSettings, type ModelPrice, type UsagePr
 import { currencyNames, currencyOptions, type CurrencySettings } from "./usage-currency";
 import { centeredRow, controlRow, UsageButton, UsageControls, type Theme } from "./usage-ui";
 
-export type ModelTarget = Pick<ModelPrice, "provider" | "model">;
+export type ModelTarget = Pick<ModelPrice, "provider" | "model"> & { label?: string };
 type PricingSettings = SettingsState<typeof priceSettings.schema>;
 type ReadySettings = Extract<PricingSettings, { status: "ready" }>;
 type ReadyCurrencySettings = Extract<CurrencySettings, { status: "ready" }>;
@@ -57,7 +57,7 @@ export function PricingModal({ providers, catalog, settings, currencySettings, t
 
   const selection = editing?.selecting ? editing.target : null;
   const modelOptions = selection ? models.filter(({ provider }) => provider === selection.provider)
-    .map(({ model }) => ({ value: model, label: model }))
+    .map(({ model, label }) => ({ value: model, label: label || model }))
     .sort((left, right) => left.label.localeCompare(right.label)) : [];
   const placeholder = modelOptions.length > 0 ? "选择已识别的模型"
     : catalog.loading ? "正在读取模型…" : catalog.failed ? "模型列表读取失败" : "未识别到模型";
@@ -73,7 +73,9 @@ export function PricingModal({ providers, catalog, settings, currencySettings, t
       <SettingsSelect label="模型" value={selection.model}
         options={[{ value: "", label: placeholder }, ...modelOptions]}
         disabled={settings.saving || !modelOptions.length}
-        onValueChange={(model) => setEditing({ selecting: true, target: { provider: selection.provider, model } })} />
+        onValueChange={(model) => setEditing({ selecting: true, target: {
+          provider: selection.provider, model, label: models.find((item) => item.provider === selection.provider && item.model === model)?.label,
+        } })} />
       {catalog.failed && (
         <View style={controlRow}>
           <Text style={{ color: theme.colors.foregroundMuted }}>无法读取完整模型列表。</Text>
@@ -121,12 +123,16 @@ export function PricingModal({ providers, catalog, settings, currencySettings, t
             {settings.values.prices.map((price) => (
               <View key={modelKey(price.provider, price.model)} style={[styles.saved, { borderColor: theme.colors.border }]}>
                 <View style={styles.name}>
-                  <Text style={{ color: theme.colors.foreground }}>{price.model}</Text>
+                  <Text style={{ color: theme.colors.foreground }}>
+                    {models.find((item) => item.provider === price.provider && item.model === price.model)?.label || price.model}
+                  </Text>
                   <Text style={{ color: theme.colors.foregroundMuted }}>
                     {labelFor(price.provider)} · 输入 {symbol}{price.input} / 输出 {symbol}{price.output}
                   </Text>
                 </View>
-                <UsageButton label="编辑" theme={theme} onPress={() => setEditing({ selecting: false, target: price })} />
+                <UsageButton label="编辑" theme={theme} onPress={() => setEditing({ selecting: false, target: {
+                  ...price, label: models.find((item) => item.provider === price.provider && item.model === price.model)?.label,
+                } })} />
               </View>
             ))}
           </View>
@@ -233,7 +239,7 @@ function PriceForm({ target, picker, settings, currency, theme, labelFor, onBack
       <Text style={muted}>{currencyNames[currency]} / 百万 Token。缓存费率留空时沿用输入价，填 0 表示免费。</Text>
       {picker || (
         <View>
-          <Text style={{ color: theme.colors.foreground, fontWeight: "600" }}>{model}</Text>
+          <Text style={{ color: theme.colors.foreground, fontWeight: "600" }}>{target.label || model}</Text>
           <Text style={muted}>{labelFor(provider)}</Text>
         </View>
       )}

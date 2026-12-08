@@ -79,16 +79,18 @@ export async function enabledUsageSources(paseo: PluginHandlerContext["paseo"]) 
   const [snapshot, { config }] = await Promise.all([paseo.providers.snapshot(), paseo.config.get()]);
   const processPaths = historyPathOverrides(process.env);
   const globalPaths = historyPathOverrides(config.envOverrides ?? {});
-  return snapshot.entries
+  return Promise.all(snapshot.entries
     .filter(({ enabled, provider }) => enabled && config.providers[provider]?.enabled !== false)
-    .map(({ provider: id, label }) => {
+    .map(async ({ provider: id, label }) => {
       const source = sources.get(id);
       const settings = fields(config.providers[id]);
       const env = { ...processPaths, ...globalPaths, ...historyPathOverrides(fields(settings.env)) };
+      const catalog = await paseo.providers.listModels(id).catch(() => null);
       return {
         info: { id, label: label || id, supported: !!source },
         source,
+        models: catalog?.models ?? [],
         folders: new Set([...(source?.folders(process.env) ?? []), ...(source?.folders(env) ?? [])]),
       };
-    });
+    }));
 }

@@ -14,6 +14,7 @@ export interface TokenUsage {
 export interface UsageRecord {
   at: number;
   model: string;
+  requestedModel?: string;
   speed: UsageSpeed;
   usage: TokenUsage;
   responseId?: string;
