@@ -1,9 +1,9 @@
 import { useRpc, useSettings, type PluginScreenProps } from "@getpaseo/plugin/client";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { currencySettings, type Currency } from "../shared/currency";
-import { modelKey, priceSettings, readUsage, totalRecords, totalTokens, USAGE_DAYS, type UsageDays, type UsageTotals } from "../shared/usage";
+import { modelKey, priceSettings, readUsage, syncPriceCatalog, totalRecords, totalTokens, USAGE_DAYS, type PricingSummary, type UsageDays, type UsageTotals } from "../shared/usage";
 import { timeLabel } from "./quota-display";
 import { CurrencyPicker, formatMoney } from "./usage-currency";
 import { UsageMenu } from "./usage-menu";
@@ -12,7 +12,7 @@ import { baselineRow, controlRow, UsageButton, UsageControls, type RenderUsageTo
 
 export type UsageMetric = "cost" | "tokens";
 const HISTORY_REFRESH_MS = 5 * 60_000;
-const USAGE_QUERY = "quota-plus-usage";
+const USAGE_QUERY = "usage-with-model-pricing";
 const MODEL_HISTORY_DAYS = USAGE_DAYS[USAGE_DAYS.length - 1];
 const rangeLabel = (days: UsageDays) => days === 1 ? "24 小时" : `${days} 天`;
 const BREAKDOWNS = [{ value: "model", label: "按模型" }, { value: "time", label: "按时间" }] as const;
@@ -21,6 +21,18 @@ const TOKEN_UNITS = ["", "K", "M", "B", "T"];
 const counts = new Intl.NumberFormat("zh-CN");
 const percentages = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
 type FormatCost = (usd: number) => string;
+const reasonLabels = {
+  missingModel: "缺少模型", missingUsage: "缺少输入或输出用量", unknownMode: "未知服务模式",
+  missingModeRate: "缺少当前模式费率", missingRate: "未找到模型费率", ambiguousRate: "模型名称对应多个费率",
+} as const;
+
+function pricingReasons(pricing: PricingSummary) {
+  const reasons = Object.entries(reasonLabels).flatMap(([key, label]) => {
+    const count = pricing.reasons[key as keyof PricingSummary["reasons"]];
+    return count ? [`${label} ${counts.format(count)} 条`] : [];
+  });
+  return reasons.join(" · ");
+}
 
 export function formatTokens(value: number) {
   let scaled = value;
@@ -116,6 +128,7 @@ export function UsageView({ host, theme, layout, metric, hostLabel, renderToolba
   const formatCost = (usd: number) => formatMoney(usd, currency, cnyPerUsd);
   const labelForMetric = (totals: UsageTotals, selectedMetric = metric) => metricLabel(totals, selectedMetric, formatCost);
   const read = useRpc(readUsage);
+  const syncCatalog = useRpc(syncPriceCatalog);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const settingsReady = pricePreferences.status !== "loading" && currencyPreferences.status !== "loading";
   const priceRevision = pricePreferences.status === "ready" ? pricePreferences.revision : pricePreferences.status;
@@ -138,6 +151,10 @@ export function UsageView({ host, theme, layout, metric, hostLabel, renderToolba
     staleTime: HISTORY_REFRESH_MS,
     retry: false,
     refetchOnWindowFocus: false,
+  });
+  const sync = useMutation({
+    mutationFn: () => syncCatalog({}),
+    onSuccess: () => query.refetch(),
   });
   const report = query.data;
   const colors = theme.colors;
@@ -270,11 +287,14 @@ export function UsageView({ host, theme, layout, metric, hostLabel, renderToolba
                       <Text style={heading}>明细</Text>
                       <UsageControls options={BREAKDOWNS} value={breakdown} onSelect={setBreakdown} theme={theme} label="明细分组" />
                     </View>
-                    {breakdown === "model" ? ranked.map(({ provider, model, label, totals }) => (
+                    {breakdown === "model" ? ranked.map(({ provider, model, label, totals, pricing }) => (
                       <View key={modelKey(provider, model)} style={[styles.between, baselineRow, styles.rule, { borderColor: colors.border }]}>
                         <View style={styles.model}>
                           <Text selectable style={{ color: colors.foreground }}>{label || model}</Text>
                           <Text style={muted}>{providerLabel(provider)} · {labelForMetric(totals, metric === "cost" ? "tokens" : "cost")}</Text>
+                          {metric === "cost" && pricingReasons(pricing) !== "" && (
+                            <Text style={muted}>未计价：{pricingReasons(pricing)}</Text>
+                          )}
                         </View>
                         <View style={styles.figures}>
                           <Text style={[heading, styles.figure]}>{labelForMetric(totals)}</Text>
@@ -301,6 +321,18 @@ export function UsageView({ host, theme, layout, metric, hostLabel, renderToolba
               )}
               {metric === "cost" && report.invalidPrices && (
                 <Text style={{ color: colors.statusDanger }}>自定义费率无法读取，当前按自动费率估算。</Text>
+              )}
+              {metric === "cost" && (
+                <View style={controlRow}>
+                  <Text style={muted}>
+                    {report.priceCatalog.version === null ? "自动费率：尚未同步，使用内置费率"
+                      : `自动费率：Agent Speed v${report.priceCatalog.version} · 价格表 ${report.priceCatalog.updated} · 同步 ${timeLabel(report.priceCatalog.syncedAt!)}`}
+                    {report.priceCatalog.error ? ` · ${report.priceCatalog.error}` : ""}
+                    {sync.isError ? " · 同步请求失败" : ""}
+                  </Text>
+                  <UsageButton label={sync.isPending ? "正在同步" : "同步费率"} theme={theme} quiet disabled={sync.isPending}
+                    onPress={() => sync.mutate()} />
+                </View>
               )}
               {metric === "cost" && <Text style={muted}>按会话记录及 API 费率估算。订阅或网关收费以对应账单为准。</Text>}
               <Text style={muted}>最近统计 {timeLabel(report.observedAt)}</Text>

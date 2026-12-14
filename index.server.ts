@@ -2,7 +2,8 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { currencySettings } from "./shared/currency";
 import { displaySettings } from "./shared/display-settings";
 import { readSubscription, redeemCredit, revealAccountEmail } from "./shared/subscription";
-import { modelAliasSettings, priceSettings, readUsage } from "./shared/usage";
+import { modelAliasSettings, priceSettings, readUsage, syncPriceCatalog } from "./shared/usage";
+import { trackPriceCatalog } from "./server/price-catalog";
 import { subscriptionHandlers } from "./server/subscription";
 import { trackTurnUsage } from "./server/turn-usage";
 import { usageHandler } from "./server/usage";
@@ -13,11 +14,13 @@ export default function contribute(server: PluginServerContext) {
   const prices = server.registerSettings(priceSettings);
   const aliases = server.registerSettings(modelAliasSettings);
   const lifecycle = new AbortController();
+  const catalog = trackPriceCatalog(lifecycle.signal);
   const turns = trackTurnUsage(server, lifecycle.signal);
   const handlers = subscriptionHandlers(lifecycle.signal);
   server.handle(readSubscription, handlers.read);
   server.handle(revealAccountEmail, handlers.revealAccountEmail);
   server.handle(redeemCredit, handlers.redeem);
+  server.handle(syncPriceCatalog, () => catalog.refresh());
   server.handle(readUsage, usageHandler(lifecycle.signal, async () => {
     const pricing = await prices.read();
     if (pricing.status !== "ready" || pricing.values.currency === "USD" || pricing.values.prices.length === 0) return pricing;
@@ -35,7 +38,7 @@ export default function contribute(server: PluginServerContext) {
       return { status: "invalid" };
     }
     return { status: "ready", values: { prices: usdPrices } };
-  }, turns, () => aliases.read()));
+  }, turns, () => aliases.read(), catalog));
   return () => {
     lifecycle.abort();
     return turns.close();

@@ -31,6 +31,21 @@ const modelId = z.string().trim().min(1).max(200);
 const usageProvider = z.object({ id: providerId, label: z.string(), supported: z.boolean() });
 export type UsageProvider = z.infer<typeof usageProvider>;
 
+export const PRICE_SOURCES = ["custom", "reported", "catalog", "builtin"] as const;
+export const UNPRICED_REASONS = ["missingModel", "missingUsage", "unknownMode", "missingModeRate", "missingRate", "ambiguousRate"] as const;
+export type PriceSource = typeof PRICE_SOURCES[number];
+export type UnpricedReason = typeof UNPRICED_REASONS[number];
+export type PriceBasis = "response" | "label";
+const pricingSummary = z.object({
+  sources: z.object({ custom: count, reported: count, catalog: count, builtin: count }),
+  reasons: z.object({ missingModel: count, missingUsage: count, unknownMode: count, missingModeRate: count, missingRate: count, ambiguousRate: count }),
+  catalog: z.array(z.object({ model: z.string(), source: z.string(), checked: z.string(), basis: z.enum(["response", "label"]), count })),
+});
+export type PricingSummary = z.infer<typeof pricingSummary>;
+const catalogStatus = z.object({
+  version: count.nullable(), updated: z.string().nullable(), syncedAt: count.nullable(), error: z.string().nullable(),
+});
+
 const modelAlias = z.object({ provider: providerId, model: modelId, alias: modelId }).strict();
 export type ModelAlias = z.infer<typeof modelAlias>;
 export const modelAliasSettings = defineSettings({
@@ -61,6 +76,12 @@ export const priceSettings = defineSettings({
   migrate: (values) => pricing.parse(values),
 });
 
+export const syncPriceCatalog = defineRpc({
+  name: "pricing.sync",
+  input: z.object({}).strict(),
+  output: catalogStatus,
+});
+
 export const readUsage = defineRpc({
   name: "usage.read",
   input: z.object({
@@ -73,7 +94,7 @@ export const readUsage = defineRpc({
     totals: summary,
     providers: z.array(usageProvider),
     byProvider: z.array(z.object({ id: providerId, totals: summary })),
-    models: z.array(z.object({ provider: providerId, model: z.string(), label: z.string(), totals: summary })),
+    models: z.array(z.object({ provider: providerId, model: z.string(), label: z.string(), totals: summary, pricing: pricingSummary })),
     buckets: z.array(z.object({
       label: z.string(), totals: summary,
       byProvider: z.array(z.object({ id: providerId, usd: dollars, tokens: count })),
@@ -81,5 +102,6 @@ export const readUsage = defineRpc({
     skippedFiles: count,
     skippedRecords: count,
     invalidPrices: z.boolean(),
+    priceCatalog: catalogStatus,
   }),
 });

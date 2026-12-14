@@ -1,7 +1,11 @@
-import type { CostParts, ModelPrice } from "../shared/usage";
+import type { CostParts, ModelPrice, PriceBasis, PriceSource, UnpricedReason } from "../shared/usage";
+import type { PriceCatalog, PriceOffPeak, PricePeriod, PriceSet, PriceTier } from "./price-catalog";
 import type { UsageRecord } from "./usage-records";
 
 export type UsageSpeed = "standard" | "fast" | "ultrafast" | "unknown";
+export type PriceResult = { cost: CostParts; source: Exclude<PriceSource, "catalog"> } |
+  { cost: CostParts; source: "catalog"; model: string; priceSource: string; checked: string; basis: PriceBasis } |
+  { cost: null; reason: UnpricedReason };
 
 interface Rate {
   input: number;
@@ -83,16 +87,109 @@ function claudeCost(family: string, record: UsageRecord) {
   return categoryCost(record, rate, multiplier, multiplier);
 }
 
-export function usageCost(provider: string, record: UsageRecord, override: ModelPrice | undefined): CostParts | null {
+function periodAt(periods: PricePeriod[] | undefined, at: number) {
+  return periods?.find(({ from, to }) => (!from || at >= Date.parse(from)) && (!to || at < Date.parse(to)));
+}
+
+function isOffPeak(schedule: PriceOffPeak, at: number) {
+  const date = new Date(at);
+  const day = date.getUTCDay() || 7;
+  if (!schedule.peakWeekdays.includes(day) || schedule.offPeakDates?.includes(date.toISOString().slice(0, 10))) return true;
+  const minute = date.getUTCHours() * 60 + date.getUTCMinutes();
+  return !schedule.peakUtc.some((window) => {
+    const [start, end] = window.split("-").map((time) => {
+      const [hour, minutes] = time.split(":").map(Number);
+      return hour * 60 + minutes;
+    });
+    return minute >= start && minute < end;
+  });
+}
+
+function catalogRate(base: PriceSet, tiers: PriceTier[] | undefined, input: number): Rate {
+  const selected = tiers?.filter(({ above }) => input > above).at(-1) ?? base;
+  return {
+    input: selected.input, output: selected.output, cached: selected.cachedInput ?? selected.input,
+    write: selected.cacheWrite ?? selected.input, write1h: selected.cacheWrite1h ?? selected.cacheWrite ?? selected.input,
+  };
+}
+
+function catalogMatch(modelName: string, catalog: PriceCatalog) {
+  const normalize = catalog.table.normalize;
+  const resolve = (key: string) => {
+    const exact = catalog.models.get(key);
+    if (exact) return exact;
+    const dated = normalize.dateSuffixPrefixes.some((prefix) => key.startsWith(prefix)) ? key.replace(/-\d{8}$/, "") : key;
+    const dateMatch = catalog.models.get(dated);
+    if (dateMatch) return dateMatch;
+    return normalize.dotHyphenPrefixes.some((prefix) => dated.startsWith(prefix)) ? catalog.models.get(dated.replace(/\./g, "-")) : undefined;
+  };
+  const find = (key: string) => {
+    const model = resolve(key);
+    if (model) return { model, mode: undefined };
+    for (const [mode, suffixes] of [["fast", normalize.fastSuffixes], ["ultrafast", normalize.ultrafastSuffixes]] as const) {
+      for (const suffix of suffixes) {
+        if (!suffix || !key.endsWith(suffix)) continue;
+        const model = resolve(key.slice(0, -suffix.length));
+        if (model) return { model, mode };
+      }
+    }
+    return undefined;
+  };
+  const key = modelName.trim().toLowerCase();
+  const direct = find(key);
+  if (direct) return direct;
+  const slash = key.indexOf("/");
+  if (slash < 1) return undefined;
+  const routed = find(key.slice(slash + 1));
+  return routed?.model.provider.toLowerCase() === key.slice(0, slash) ? routed : undefined;
+}
+
+function catalogCost(record: UsageRecord, matched: NonNullable<ReturnType<typeof catalogMatch>>, basis: PriceBasis): PriceResult {
+  const { model, mode } = matched;
+  const origin = { source: "catalog" as const, model: model.id, priceSource: model.source, checked: model.checked, basis };
+  if (model.free) return { cost: { input: 0, cached: 0, written: 0, output: 0, other: 0 }, ...origin };
+  if (record.speed === "unknown" || (mode && record.speed !== "standard" && mode !== record.speed)) {
+    return { cost: null, reason: "unknownMode" };
+  }
+  const speed = mode ?? record.speed;
+  const selected = speed === "standard" ? model : model[speed];
+  if (!selected?.prices) return { cost: null, reason: "missingModeRate" };
+  const active = periodAt(selected.periods, record.at) ?? selected;
+  const schedule = "offPeak" in active ? active.offPeak : undefined;
+  const rate = schedule && isOffPeak(schedule, record.at) ? schedule : active;
+  return { cost: categoryCost(record, catalogRate(rate.prices!, rate.tiers, record.usage.input)), ...origin };
+}
+
+export function usageCost(
+  provider: string, record: UsageRecord, override: ModelPrice | undefined, catalog: PriceCatalog | null, modelLabel?: string,
+): PriceResult {
   if (override) {
-    return categoryCost(record, {
+    return { cost: categoryCost(record, {
       input: override.input, output: override.output,
       cached: override.cached ?? override.input, write: override.written ?? override.input,
-    });
+    }), source: "custom" };
   }
-  if (record.reportedUsd !== undefined) return { input: 0, cached: 0, written: 0, output: 0, other: record.reportedUsd };
+  if (record.reportedUsd !== undefined) {
+    return { cost: { input: 0, cached: 0, written: 0, output: 0, other: record.reportedUsd }, source: "reported" };
+  }
+  if (record.turn && !record.turn.hasInputAndOutput) return { cost: null, reason: "missingUsage" };
+  if ((!record.model && !record.requestedModel) || record.model === "未知模型" || record.model === "Tools/summaries") {
+    return { cost: null, reason: "missingModel" };
+  }
+  const response = catalog && catalogMatch(record.model, catalog);
+  if (response) return catalogCost(record, response, "response");
+  const responseNames = catalog?.findByLabel(record.model) ?? [];
+  if (responseNames.length === 1) return catalogCost(record, { model: responseNames[0], mode: undefined }, "response");
+  if (record.speed === "unknown") return { cost: null, reason: "unknownMode" };
   const family = record.model.replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8})$/, "");
-  if (provider === "codex") return codexCost(family, record);
-  if (provider === "claude") return claudeCost(family, record);
-  return null;
+  const builtin = provider === "codex" ? codexCost(family, record) : provider === "claude" ? claudeCost(family, record) : null;
+  if (builtin) return { cost: builtin, source: "builtin" };
+  const known = provider === "codex" ? RATES.has(family) : provider === "claude" && CLAUDE_RATES.has(family);
+  if (known) return { cost: null, reason: record.speed !== "standard" ? "missingModeRate" : "missingRate" };
+  if (catalog && modelLabel) {
+    const matches = catalog.findByLabel(modelLabel);
+    if (matches.length === 1) return catalogCost(record, { model: matches[0], mode: undefined }, "label");
+    if (matches.length > 1) return { cost: null, reason: "ambiguousRate" };
+  }
+  return { cost: null, reason: responseNames.length > 1 ? "ambiguousRate" : "missingRate" };
 }

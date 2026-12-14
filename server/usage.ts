@@ -3,8 +3,9 @@ import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { modelKey, totalTokens, USAGE_DAYS, type CostParts, type ModelAlias, type ModelPrice, type UsageDays, type UsageTotals } from "../shared/usage";
+import { modelKey, totalTokens, USAGE_DAYS, type CostParts, type ModelAlias, type ModelPrice, type PricingSummary, type UsageDays, type UsageTotals } from "../shared/usage";
 import { usageCost } from "./usage-prices";
+import type { trackPriceCatalog } from "./price-catalog";
 import type { UsageRecord } from "./usage-records";
 import type { trackTurnUsage } from "./turn-usage";
 import { enabledUsageSources, type UsageSource } from "./usage-sources";
@@ -57,6 +58,11 @@ const empty = (): UsageTotals => ({
   uncached: 0, cached: 0, written: 0, output: 0, reasoning: 0, requests: 0, turns: 0, priced: 0, usd: 0,
   cost: { input: 0, cached: 0, written: 0, output: 0, other: 0 },
 });
+const emptyPricing = (): PricingSummary => ({
+  sources: { custom: 0, reported: 0, catalog: 0, builtin: 0 },
+  reasons: { missingModel: 0, missingUsage: 0, unknownMode: 0, missingModeRate: 0, missingRate: 0, ambiguousRate: 0 },
+  catalog: [],
+});
 
 function accumulate(total: UsageTotals, { usage, turn }: UsageRecord, cost: CostParts | null) {
   total.uncached += usage.input - usage.cached - usage.written;
@@ -100,6 +106,7 @@ export function usageHandler(
   readPrices: () => Promise<PriceState>,
   turns: Pick<ReturnType<typeof trackTurnUsage>, "warm" | "read">,
   readAliases: () => Promise<AliasState>,
+  priceCatalog: Pick<ReturnType<typeof trackPriceCatalog>, "read">,
 ) {
   const cache = new Map<string, FileUsage>();
   const reads = new Map<string, Promise<FileUsage>>();
@@ -142,8 +149,8 @@ export function usageHandler(
       if (snapshot.file.mtime < recentCutoff) cache.delete(path);
     }
     turns.warm(paseo);
-    const [sources, pricing, eventHistory, aliasSettings] = await Promise.all([
-      enabledUsageSources(paseo), readPrices(), turns.read(recentCutoff), readAliases(),
+    const [sources, pricing, eventHistory, aliasSettings, syncedPrices] = await Promise.all([
+      enabledUsageSources(paseo), readPrices(), turns.read(recentCutoff), readAliases(), priceCatalog.read(),
     ]);
     checkActive(signal);
     if (aliasSettings.status !== "ready") throw new Error("无法读取模型关联配置。");
@@ -152,7 +159,7 @@ export function usageHandler(
     let skippedFiles = eventHistory.skippedFiles;
     let skippedRecords = eventHistory.skippedRecords;
     const totals = empty();
-    const models = new Map<string, { provider: string; model: string; label: string; totals: UsageTotals }>();
+    const models = new Map<string, { provider: string; model: string; label: string; totals: UsageTotals; pricing: PricingSummary }>();
     const byProvider: { id: string; totals: UsageTotals }[] = [];
     const buckets = new Map<string, UsageTotals>();
     const bucketProviders = new Map<string, Map<string, UsageTotals>>();
@@ -168,6 +175,12 @@ export function usageHandler(
       const subtotal = empty();
       byProvider.push({ id, totals: subtotal });
 
+      function configuredModel(model: string) {
+        const exact = catalog.find(({ id }) => id === model);
+        const matching = exact ? [] : catalog.filter(({ id }) => id.toLowerCase() === model.toLowerCase());
+        return exact ?? (matching.length === 1 ? matching[0] : undefined);
+      }
+
       function add(record: UsageRecord) {
         if (record.at < since || record.at > observedAt) return;
         const requested = record.requestedModel || record.model || "未知模型";
@@ -175,9 +188,7 @@ export function usageHandler(
         const matchingAliases = exactAliases.length ? exactAliases
           : aliases.filter(({ alias }) => alias.toLowerCase() === requested.toLowerCase());
         const canonical = matchingAliases.length === 1 ? matchingAliases[0].model : requested;
-        const exact = catalog.find(({ id }) => id === canonical);
-        const matching = exact ? [] : catalog.filter(({ id }) => id.toLowerCase() === canonical.toLowerCase());
-        const configured = exact ?? (matching.length === 1 ? matching[0] : undefined);
+        const configured = configuredModel(canonical);
         const model = configured?.id ?? canonical;
         const key = modelKey(id, model);
         let entry = models.get(key);
@@ -185,12 +196,27 @@ export function usageHandler(
           const normalized = (value: string) => value.toLowerCase().replace(/[\s_-]+/g, "");
           const labels = configured ? [] : catalog.filter(({ label }) => normalized(label) === normalized(model));
           const label = configured?.label || (labels.length === 1 ? `${labels[0].label} (${model})` : model);
-          entry = { provider: id, model, label, totals: empty() };
+          entry = { provider: id, model, label, totals: empty(), pricing: emptyPricing() };
           models.set(key, entry);
         }
         const rate = !record.turn || record.turn.hasInputAndOutput
           ? prices.get(key) ?? prices.get(modelKey(id, record.model)) : undefined;
-        const cost = usageCost(id, record, rate);
+        const priceModel = canonical === requested ? configured : configuredModel(requested) ?? configured;
+        const result = usageCost(id, record, rate, syncedPrices.catalog, priceModel?.label);
+        if (result.cost === null) entry.pricing.reasons[result.reason]++;
+        else {
+          entry.pricing.sources[result.source]++;
+          if (result.source === "catalog") {
+            let item = entry.pricing.catalog.find(({ model, source, checked, basis }) =>
+              model === result.model && source === result.priceSource && checked === result.checked && basis === result.basis);
+            if (!item) {
+              item = { model: result.model, source: result.priceSource, checked: result.checked, basis: result.basis, count: 0 };
+              entry.pricing.catalog.push(item);
+            }
+            item.count++;
+          }
+        }
+        const cost = result.cost;
         const label = bucketOf(record.at);
         accumulate(totals, record, cost);
         accumulate(subtotal, record, cost);
@@ -246,6 +272,7 @@ export function usageHandler(
       observedAt, totals, skippedFiles, skippedRecords,
       providers: sources.map(({ info }) => info),
       invalidPrices: pricing.status === "invalid",
+      priceCatalog: syncedPrices.status,
       byProvider,
       models: [...models.values()].sort((a, b) => totalTokens(b.totals) - totalTokens(a.totals)),
       buckets: [...buckets].sort(([a], [b]) => a.localeCompare(b))
