@@ -111,13 +111,14 @@ export function usageScanner() {
     if (kind === "token_usage_record") {
       if (replay) return;
       const usage = tokens(payload.usage);
+      const requestSpeed = payload.service_tier == null ? speed : speedOf(payload.service_tier);
       const responseId = typeof payload.response_id === "string" ? payload.response_id : "";
       if (!usage) {
         skipped.push(at);
         return;
       }
       if (!responseId) {
-        pending.push({ at, model, speed, usage });
+        pending.push({ at, model, speed: requestSpeed, usage });
         ledgerActive = false;
         return;
       }
@@ -125,7 +126,7 @@ export function usageScanner() {
       if (seenResponseIds.has(responseId)) return;
       seenResponseIds.add(responseId);
       for (const record of pending) cumulative = combine(cumulative, record.usage);
-      records.push(...pending, { at, model, speed, usage, responseId });
+      records.push(...pending, { at, model, speed: requestSpeed, usage, responseId });
       pending = [];
       cumulative = combine(cumulative, usage);
       latestAt = Math.max(latestAt, at);
