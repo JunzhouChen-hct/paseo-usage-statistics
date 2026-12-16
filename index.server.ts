@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { currencySettings } from "./shared/currency";
 import { displaySettings } from "./shared/display-settings";

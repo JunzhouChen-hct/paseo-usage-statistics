@@ -34,13 +34,13 @@ paseo plugin add git:JunzhouChen-hct/paseo-usage-statistics
 
 首次安装会提示插件代码在无沙箱环境中运行、需要信任，确认后才会启用。
 
-插件清单带有构建步骤 `npm ci --omit=dev --ignore-scripts`，Paseo 安装时会自动安装运行时依赖 `ws`，因此主机上需要有 `npm` 和网络访问。开发依赖需要用 `npm install` 单独安装（见“开发”）。
-
 ## 配置与数据来源
 
 ### 订阅与重置卡
 
-额度数据来自本机 Codex app-server：优先连接 `$CODEX_HOME/app-server-control` 下已验证属主的守护进程套接字，否则启动 `codex app-server` 子进程。需要该 Paseo 主机上的 Codex CLI 已用 ChatGPT 账号登录，并且 `codex` 在 PATH 中。
+查询订阅额度、查看邮箱和兑换重置卡时，插件从 Paseo 主机读取当前 Codex Provider 的启动配置，按需启动独立的短时 app-server。默认运行 `codex app-server`。如果设置了 `agents.providers.codex.command`，插件在该命令及其参数后追加 `app-server`，并应用主机和 Provider 的环境变量。无需另配插件。请确保该入口已登录 ChatGPT 账号。
+
+Codex 已禁用、配置读取失败或指定入口启动失败时，插件会报错，不会改用其他入口或连接本地常驻 daemon。插件不经过 Agent 启动钩子，需要隔离时请将受管入口设为 Codex Provider 的启动命令。
 
 ### Token 用量
 

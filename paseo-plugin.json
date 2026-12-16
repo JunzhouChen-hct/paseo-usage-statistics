@@ -8,6 +8,5 @@
       "description": "查看 Codex 订阅额度和重置卡，以及已启用供应商的 Token 用量和预估费用。"
     }
   },
-  "requirements": { "paseo": ">=0.17.0" },
-  "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]]
+  "requirements": { "paseo": ">=0.17.0" }
 }

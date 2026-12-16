@@ -1,3 +1,4 @@
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { resetOutcome, type Subscription } from "../shared/subscription";
@@ -137,21 +138,21 @@ export function subscriptionHandlers(signal: AbortSignal) {
   let redeeming = false;
   let reading: Promise<Subscription> | undefined;
   return {
-    read() {
-      return reading ??= withCodex(signal, async (call) => (await readCurrent(call)).report)
+    read(_input: unknown, { paseo }: PluginHandlerContext) {
+      return reading ??= withCodex(paseo, signal, async (call) => (await readCurrent(call)).report)
         .finally(() => { reading = undefined; });
     },
-    revealAccountEmail() {
-      return withCodex(signal, async (call) => {
+    revealAccountEmail(_input: unknown, { paseo }: PluginHandlerContext) {
+      return withCodex(paseo, signal, async (call) => {
         const { account } = await readAccount(call);
         return { email: accountEmail(account?.email) };
       });
     },
-    async redeem({ token }: { token: string }): Promise<{ outcome: z.infer<typeof resetOutcome> }> {
+    async redeem({ token }: { token: string }, { paseo }: PluginHandlerContext): Promise<{ outcome: z.infer<typeof resetOutcome> }> {
       if (redeeming) return { outcome: "busy" };
       redeeming = true;
       try {
-        return await withCodex(signal, async (call) => {
+        return await withCodex(paseo, signal, async (call) => {
           const current = await readCurrent(call);
           if (current.report.credits?.redeemToken !== token) return { outcome: "stale" };
           try {
